@@ -290,3 +290,70 @@ TEST_CASE("An object without a filament of its own is pinned to filament 1's too
     // An object that names its filament is renumbered, not pinned.
     CHECK(model.objects[1]->config.option("extruder")->getInt() == 1);
 }
+
+namespace {
+// A Snapmaker U1: its T numbers are the project's filament numbers, so a filament's toolhead is
+// chosen apart from its T number.
+DynamicPrintConfig u1_config(size_t filament_count)
+{
+    DynamicPrintConfig config = plain_config(filament_count);
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.6, 0.6}));
+    config.set_deserialize_strict({{"filament_mapping_protocol", "snapmaker"}});
+    return config;
+}
+constexpr size_t u1_namespace = 32;
+} // namespace
+
+TEST_CASE("On a printer that takes a mapping a filament keeps its T number and gets a toolhead", "[FilamentCompaction]")
+{
+    DynamicPrintConfig config = u1_config(5);
+    const FilamentCompaction compaction = compaction_of(model_using({1, 2, 3, 5}), config, u1_namespace);
+    CHECK(compaction.slot_of_tool.empty());
+    // Filaments 1-3 keep their own toolheads; filament 5, past the last one, takes the free toolhead 4.
+    CHECK(compaction.extruder_of_slot(0) == 0);
+    CHECK(compaction.extruder_of_slot(2) == 2);
+    CHECK(compaction.extruder_of_slot(4) == 3);
+    CHECK(compaction.extruder_of_slot(3) == -1);
+    CHECK(compaction.one_filament_per_extruder());
+
+    // The slice reads the plan as a manual filament_map.
+    config.set_key_value("filament_map", new ConfigOptionInts({1, 1, 1, 1, 1}));
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(FilamentMapMode::fmmAutoForFlush));
+    set_planned_filament_map(config, compaction);
+    CHECK(config.option<ConfigOptionInts>("filament_map")->values[4] == 4);
+    CHECK(config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode")->value == fmmManual);
+}
+
+TEST_CASE("A manual map on a printer that takes a mapping pins the toolhead, not the T number", "[FilamentCompaction]")
+{
+    DynamicPrintConfig config = u1_config(3);
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(FilamentMapMode::fmmManual));
+    config.set_key_value("filament_map", new ConfigOptionInts({3, 1, 2}));
+    const FilamentCompaction compaction = compaction_of(model_using({1, 2, 3}), config, u1_namespace);
+    CHECK(compaction.slot_of_tool.empty());
+    CHECK(compaction.extruder_of_slot(0) == 2);
+    CHECK(compaction.extruder_of_slot(1) == 0);
+    CHECK(compaction.extruder_of_slot(2) == 1);
+}
+
+TEST_CASE("Two filaments pinned to one toolhead without a changer are refused", "[FilamentCompaction]")
+{
+    DynamicPrintConfig config = u1_config(3);
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(FilamentMapMode::fmmManual));
+    config.set_key_value("filament_map", new ConfigOptionInts({2, 2, 3}));
+    CHECK_THROWS_AS(compaction_of(model_using({1, 2}), config, u1_namespace), DuplicateToolAssignment);
+
+    // A changer feeds several filaments to one toolhead, so the plate's map or the grouping decides.
+    config.set_key_value("device_changer", new ConfigOptionString("afc"));
+    CHECK_FALSE(compaction_of(model_using({1, 2}), config, u1_namespace).one_filament_per_extruder());
+}
+
+TEST_CASE("A printer whose T numbers are its toolheads assigns no separate toolhead", "[FilamentCompaction]")
+{
+    DynamicPrintConfig config = plain_config(5);
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4, 0.6, 0.6}));
+    const FilamentCompaction compaction = compaction_of(model_using({1, 2, 3, 5}), config, 4);
+    CHECK(compaction.extruder_of_tool.empty());
+    CHECK(compaction.extruder_of_slot(4) == compaction.tool_of_slot(4));
+    CHECK(compaction.extruder_of_slot(4) == 3);
+}

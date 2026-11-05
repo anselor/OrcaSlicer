@@ -1,5 +1,6 @@
 #include "PlateFilamentNozzles.hpp"
 
+#include "FilamentMapPanel.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -100,7 +101,7 @@ void PlateFilamentNozzlesPanel::rebuild()
     m_plate          = plate;
     PresetBundle& bundle = *wxGetApp().preset_bundle;
     const DynamicPrintConfig& printer_config = bundle.printers.get_edited_preset().config;
-    const std::vector<Row> rows = plate != nullptr && decouples_filaments_from_tools(printer_config) ? rows_of(*plate) : std::vector<Row>();
+    const std::vector<Row> rows = plate != nullptr && plate_assigns_tools(printer_config) && !selected_printer_shows_filament_map() ? rows_of(*plate) : std::vector<Row>();
 
     Freeze();
     m_grid->Clear(true);
@@ -194,9 +195,11 @@ void PlateFilamentNozzlesPanel::assign(int slot, int tool)
     for (const Row& row : rows)
         if (size_t(row.slot) < map.size())
             map[row.slot] = row.tool + 1;
-    for (const Row& row : rows)
-        if (row.tool == tool && size_t(row.slot) < map.size())
-            map[row.slot] = chosen->tool + 1;
+    // A changer feeds several filaments to one tool, so nothing has to swap.
+    if (reported_changer_of(wxGetApp().preset_bundle->printers.get_edited_preset().config).empty())
+        for (const Row& row : rows)
+            if (row.tool == tool && size_t(row.slot) < map.size())
+                map[row.slot] = chosen->tool + 1;
     if (size_t(slot) < map.size())
         map[slot] = tool + 1;
 

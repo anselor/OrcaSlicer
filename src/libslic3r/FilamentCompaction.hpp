@@ -23,14 +23,23 @@ struct FilamentCompaction
     std::vector<int> used_slots;
     // How many used_slots are part filaments.
     size_t           certain_count = 0;
+    // Set where the printer takes a filament mapping, so T numbers name filaments: the 0-based extruder
+    // each T number prints from, -1 for one no used filament takes. All -1 where a changer feeds the
+    // extruders, because the grouping or the plate's map decides there. Empty where a T number is an
+    // extruder.
+    std::vector<int> extruder_of_tool;
 
+    // Whether every used filament has an extruder of its own, chosen here.
+    bool one_filament_per_extruder() const;
     // The tool that prints a project slot, or -1 when the plate doesn't use it.
     int  tool_of_slot(int slot_0based) const;
+    // The 0-based extruder that prints a project slot, or -1 when none is chosen here.
+    int  extruder_of_slot(int slot_0based) const;
     // The 0-based project slot behind a g-code tool; tools outside the compaction are returned unchanged.
     int  project_slot_of_tool(int tool) const;
     // The assignment as the slice info stores it: a 1-based extruder per project filament. A filament
-    // with no tool reports 1. Without a renumbering, filament i is extruder i within the tools.
-    std::vector<int> project_filament_map(size_t filament_count, size_t tool_count) const;
+    // with no extruder reports 1. Without a renumbering, filament i is extruder i within the extruders.
+    std::vector<int> project_filament_map(size_t filament_count, size_t extruder_count) const;
 };
 
 // Thrown by resolve_filament_tools when a plate's manual map pins two used filaments to one tool.
@@ -59,6 +68,8 @@ std::vector<int> resolve_filament_tools(const std::vector<int>& order, const std
 // (parts, features, wipe tower, tool changes, support), pinned by the config's `filament_map` when
 // its `filament_map_mode` is manual, then used mixed slots; empty when that is the identity.
 // `demoted`: slots the last slice showed never print; they are numbered last.
+// Where the config takes a filament mapping, the map pins extruder_of_tool instead, resolved by the
+// same rules over the nozzles, and slot_of_tool only brings T numbers within `tool_count`.
 FilamentCompaction build_filament_compaction(const ModelFilaments& filaments, const std::vector<int>& demoted,
                                              const DynamicPrintConfig& config, size_t tool_count);
 
@@ -67,7 +78,11 @@ FilamentCompaction build_filament_compaction(const ModelFilaments& filaments, co
 void apply_filament_compaction(Model& model, const Model& source, const FilamentCompaction& compaction);
 
 // Gathers per-filament vectors into dense order and renumbers 1-based filament references.
+// extruder_of_tool goes into filament_map later, with set_planned_filament_map().
 void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompaction& compaction);
+
+// Writes extruder_of_tool as the config's manual filament_map; does nothing when it chose no extruder.
+void set_planned_filament_map(DynamicPrintConfig& config, const FilamentCompaction& compaction);
 
 // Thrown by Print::process when the printed filaments fit the tools but a non-printing filament was
 // numbered below one that prints. Applying the same inputs again renumbers so the reslice fits.

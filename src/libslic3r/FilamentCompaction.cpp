@@ -37,6 +37,19 @@ int FilamentCompaction::tool_of_slot(int slot_0based) const
     return it == slot_of_tool.end() ? -1 : int(it - slot_of_tool.begin());
 }
 
+bool FilamentCompaction::one_filament_per_extruder() const
+{
+    return std::any_of(extruder_of_tool.begin(), extruder_of_tool.end(), [](int extruder) { return extruder >= 0; });
+}
+
+int FilamentCompaction::extruder_of_slot(int slot_0based) const
+{
+    const int tool = tool_of_slot(slot_0based);
+    if (tool < 0 || extruder_of_tool.empty())
+        return tool;
+    return size_t(tool) < extruder_of_tool.size() ? extruder_of_tool[size_t(tool)] : -1;
+}
+
 int FilamentCompaction::project_slot_of_tool(int tool) const
 {
     if (tool < 0 || size_t(tool) >= slot_of_tool.size())
@@ -50,13 +63,13 @@ int FilamentCompaction::project_slot_of_tool(int tool) const
     return tool;
 }
 
-std::vector<int> FilamentCompaction::project_filament_map(size_t filament_count, size_t tool_count) const
+std::vector<int> FilamentCompaction::project_filament_map(size_t filament_count, size_t extruder_count) const
 {
     std::vector<int> map(filament_count, 1);
     for (size_t slot = 0; slot < filament_count; ++slot) {
-        const int tool = tool_of_slot(int(slot));
-        if (tool >= 0 && size_t(tool) < tool_count)
-            map[slot] = tool + 1;
+        const int extruder = extruder_of_slot(int(slot));
+        if (extruder >= 0 && size_t(extruder) < extruder_count)
+            map[slot] = extruder + 1;
     }
     return map;
 }
@@ -171,7 +184,21 @@ FilamentCompaction build_filament_compaction(const ModelFilaments& filaments, co
         for (int extruder_1based : map->values)
             manual.push_back(extruder_1based - 1);
     }
-    compaction.slot_of_tool = resolve_filament_tools(order, manual, demoted, tool_count, filament_count);
+    const bool takes_mapping = takes_filament_mapping(config);
+    compaction.slot_of_tool = resolve_filament_tools(order, takes_mapping ? std::vector<int>() : manual, demoted, tool_count, filament_count);
+    if (takes_mapping) {
+        compaction.extruder_of_tool.assign(compaction.slot_of_tool.size(), -1);
+        if (reported_changer_of(config).empty()) {
+            const std::vector<int> slot_of_extruder =
+                resolve_filament_tools(order, manual, demoted, config.option<ConfigOptionFloats>("nozzle_diameter")->size(), filament_count);
+            for (size_t extruder = 0; extruder < slot_of_extruder.size(); ++extruder) {
+                const int slot = slot_of_extruder[extruder];
+                // The other slots only fill the holes between used ones.
+                if (std::find(order.begin(), order.end(), slot) != order.end())
+                    compaction.extruder_of_tool[size_t(compaction.tool_of_slot(slot))] = int(extruder);
+            }
+        }
+    }
     if (any_mixed)
         for (unsigned int slot : filaments.all())
             if (slot < is_mixed->values.size() && is_mixed->values[slot])
@@ -322,7 +349,11 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
     // A filler tool (-1) copies the column of the slot project_slot_of_tool() reports for it.
     const auto source_slot = [&compaction](size_t tool) { return size_t(compaction.project_slot_of_tool(int(tool))); };
 
-    for (const std::string& key : filament_indexed_keys()) {
+    std::vector<std::string> keys = filament_indexed_keys();
+    // The plate's map of a printer that takes one is per filament too; elsewhere it already chose the tools.
+    if (!compaction.extruder_of_tool.empty())
+        keys.insert(keys.end(), { "filament_map", "filament_volume_map", "filament_nozzle_map" });
+    for (const std::string& key : keys) {
         ConfigOption* opt = config.option(key, false);
         if (opt == nullptr || !opt->is_vector())
             continue;
@@ -379,6 +410,28 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
     for (const char* key : s_filament_keys)
         compact_scalar(key);
     compact_scalar("wipe_tower_filament");
+}
+
+void set_planned_filament_map(DynamicPrintConfig& config, const FilamentCompaction& compaction)
+{
+    if (!compaction.one_filament_per_extruder())
+        return;
+    const auto*      colours    = config.option<ConfigOptionStrings>("filament_colour");
+    const auto*      nozzles    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const int        extruders  = nozzles == nullptr ? 1 : int(nozzles->size());
+    std::vector<int> map(std::max(colours == nullptr ? size_t(0) : colours->size(), compaction.extruder_of_tool.size()), 1);
+    for (size_t tool = 0; tool < compaction.extruder_of_tool.size(); ++tool)
+        if (const int extruder = compaction.extruder_of_tool[tool]; extruder >= 0 && extruder < extruders)
+            map[tool] = extruder + 1;
+    // A mixed slot prints from its components; the first one's nozzle stands for it.
+    const auto* is_mixed   = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto* components = config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (is_mixed != nullptr && components != nullptr)
+        for (size_t slot = 0; slot < std::min({ map.size(), is_mixed->size(), components->size() }); ++slot)
+            if (is_mixed->values[slot])
+                if (const auto parts = parse_mixed_components(components->values[slot]); !parts.empty() && parts.front() >= 1 && parts.front() <= map.size())
+                    map[slot] = map[parts.front() - 1];
+    set_filament_maps(config, map, FilamentMapMode::fmmManual);
 }
 
 } // namespace Slic3r
