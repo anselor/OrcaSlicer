@@ -1419,7 +1419,7 @@ Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_fu
     check_model_ids_validity(model_in);
 #endif /* _DEBUG */
 
-    // Orca: renumber filaments densely (FilamentCompaction.hpp) before normalization and variant
+    // Orca: number the plate's filaments to tools (FilamentCompaction.hpp) before normalization and variant
     // expansion, which size themselves from the filament count.
     const size_t nozzle_count = new_full_config.option<ConfigOptionFloats>("nozzle_diameter", true)->values.size();
     // process() reads the compaction and writes the renumber hint on the slicing thread.
@@ -1433,9 +1433,18 @@ Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_fu
     const bool decouples = decouples_filaments_from_tools(
         new_full_config, Slic3r::filament_map_assigns_tools(describe_topology(printer_config, new_full_config, report ? &*report : nullptr),
                                                             m_machine.groups_filaments_onto_nozzles(), report && report->takes_filament_mapping));
+    m_filament_assignment_error.clear();
     if (decouples) {
         const ModelFilaments filaments = collect_model_filaments(model_in, new_full_config, FeatureGate::Printed, /*with_wipe_tower=*/true);
-        m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, new_full_config, nozzle_count);
+        try {
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, new_full_config, nozzle_count);
+        } catch (const DuplicateToolAssignment& error) {
+            // apply() must not throw; number the plate automatically and let validate() refuse it.
+            m_filament_assignment_error = error.what();
+            DynamicPrintConfig automatic = new_full_config;
+            automatic.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmAutoForFlush;
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, automatic, nozzle_count);
+        }
     }
     compaction_lock.unlock();
     const bool compacting = !m_filament_compaction.slot_of_tool.empty();
