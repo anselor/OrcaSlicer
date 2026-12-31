@@ -39,6 +39,8 @@
 #include "format.hpp"
 #include "ActivePrinterSession.hpp"
 #include "FilamentMapRowsView.hpp"        // collect_device_map_table_for_send (device-owned mapping)
+#include "FilamentInventoryStore.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "SlotGridPanel.hpp"
 #include "libslic3r/PrintConfig.hpp"      // FilamentMappingProtocol
 
@@ -3923,6 +3925,16 @@ void SelectMachineDialog::on_send_print()
             if (!all_picked) {
                 m_status_bar->set_status_text(_L("Pick a printer slot for every filament on this plate."));
                 return;
+            }
+            FilamentInventories      store;
+            const FilamentInventory &inventory         = load_active_printer_inventory(store);
+            const std::vector<int>   planned_toolheads = configured_lane_feeds(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+            for (int filament : plate_filaments) {
+                const size_t slot = size_t(device_map_table[filament - 1] - 1);
+                if (slot < inventory.slots.size() && !slot_feeds_planned_toolhead(inventory.slots[slot], filament, planned_toolheads)) {
+                    m_status_bar->set_status_text(format_wxstr(_L("The slot picked for filament %1% feeds another toolhead than the one the plate is sliced for."), filament));
+                    return;
+                }
             }
         } else {
             auto picked = collect_device_map_table_for_send(this, plate_filaments, _L("Map filaments to tools"));

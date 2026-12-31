@@ -20,6 +20,7 @@
 #include <string>
 #include <libslic3r/FilamentCompaction.hpp>
 #include <libslic3r/FilamentInventory.hpp>
+#include <libslic3r/MachineTopology.hpp>
 #include <functional>
 #include <wx/event.h>
 #include <utility>
@@ -72,11 +73,12 @@ FilamentMapRowsView::FilamentMapRowsView(wxWindow                 *parent,
 
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
 
+    m_planned_toolheads       = configured_lane_feeds(full_config);
     m_inventory_was_all_unset = inventory_all_unset(m_inventory);
     m_rows_panel = new FilamentMapRowsPanel(this, m_filament_color, m_filament_type, m_filament_names, m_plate_filaments,
-                                            m_inventory, m_tool_count);
+                                            m_inventory, m_tool_count, m_planned_toolheads);
     m_rows_panel->ApplyProposal(compute_physical_map_proposal(m_filament_color, m_filament_type, m_filament_vendor,
-                                                              m_filament_preset, m_plate_filaments, m_inventory));
+                                                              m_filament_preset, m_plate_filaments, m_inventory, m_planned_toolheads));
     m_rows_panel->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
         seed_status();
         event.Skip();
@@ -318,7 +320,7 @@ void FilamentMapRowsView::update_preview()
 void FilamentMapRowsView::apply_automatic()
 {
     m_rows_panel->ApplyProposal(compute_physical_map_proposal(m_filament_color, m_filament_type, m_filament_vendor,
-                                                              m_filament_preset, m_plate_filaments, m_inventory));
+                                                              m_filament_preset, m_plate_filaments, m_inventory, m_planned_toolheads));
     seed_status();
 }
 

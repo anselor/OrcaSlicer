@@ -69,6 +69,7 @@ private:
     std::vector<int>         m_plate_filaments;
     FilamentInventory        m_inventory;
     size_t                   m_tool_count{0};
+    std::vector<int>          m_planned_toolheads; // configured_lane_feeds(); empty = any slot
 
     std::vector<int>         m_filament_map;
     std::vector<std::string> m_filament_color;
